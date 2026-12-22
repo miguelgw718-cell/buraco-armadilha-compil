@@ -1,0 +1,38 @@
+package com.buracoarmadilha;
+
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.Level;
+
+public class BuracoMod implements ModInitializer {
+	@Override
+	public void onInitialize() {
+		ResourceKey<Item> key = ResourceKey.create(Registries.ITEM,
+				Identifier.fromNamespaceAndPath("buracoarmadilha", "testador_do_buraco"));
+		Item testador = Registry.register(BuiltInRegistries.ITEM, key,
+				new TestadorItem(new Item.Properties().setId(key).stacksTo(1)));
+		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.TOOLS_AND_UTILITIES)
+				.register(entries -> entries.accept(testador));
+
+		ServerLifecycleEvents.SERVER_STARTED.register(Buracos::carregar);
+		ServerLifecycleEvents.SERVER_STOPPING.register(Buracos::descarregar);
+		ServerChunkEvents.CHUNK_GENERATE.register((level, chunk) -> {
+			if (level.dimension() == Level.OVERWORLD && level.getRandom().nextInt(100) < Buracos.CHANCE) {
+				Buracos.PENDENTES.add(chunk.getPos().getMiddleBlockPosition(0));
+			}
+		});
+		ServerTickEvents.END_LEVEL_TICK.register(level -> {
+			if (level.dimension() == Level.OVERWORLD) Buracos.tick(level);
+		});
+	}
+}

@@ -1,0 +1,10 @@
+{
+	"schemaVersion": 1,
+	"id": "buracoarmadilha",
+	"version": "${version}",
+	"name": "Buraco Armadilha",
+	"description": "Um buraco que foge, deixa você entrar e se fecha com bedrock.",
+	"environment": "*",
+	"entrypoints": { "main": ["com.buracoarmadilha.BuracoMod"] },
+	"depends": { "fabricloader": ">=0.20.1", "minecraft": "~26.3", "java": ">=25", "fabric-api": "*" }
+}
