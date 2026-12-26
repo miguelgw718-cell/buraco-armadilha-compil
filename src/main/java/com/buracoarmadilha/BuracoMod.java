@@ -20,7 +20,7 @@ import net.minecraft.world.level.block.state.BlockBehaviour;
 
 public class BuracoMod implements ModInitializer {
 	public static Block VIDRO, PORTA;
-	public static Item CHAVE;
+	public static Item CHAVE, LANTERNA;
 
 	@Override
 	public void onInitialize() {
@@ -36,15 +36,20 @@ public class BuracoMod implements ModInitializer {
 				Identifier.fromNamespaceAndPath("buracoarmadilha", "chave_da_saida"));
 		CHAVE = Registry.register(BuiltInRegistries.ITEM, chaveSaida,
 				new Item(new Item.Properties().setId(chaveSaida).stacksTo(1)));
+		ResourceKey<Item> chaveLanterna = ResourceKey.create(Registries.ITEM,
+				Identifier.fromNamespaceAndPath("buracoarmadilha", "lanterna_de_mao"));
+		LANTERNA = Registry.register(BuiltInRegistries.ITEM, chaveLanterna,
+				new Item(new Item.Properties().setId(chaveLanterna).stacksTo(1)));
 		ResourceKey<Item> key = ResourceKey.create(Registries.ITEM,
 				Identifier.fromNamespaceAndPath("buracoarmadilha", "testador_do_buraco"));
 		Item testador = Registry.register(BuiltInRegistries.ITEM, key,
 				new TestadorItem(new Item.Properties().setId(key).stacksTo(1)));
 		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.TOOLS_AND_UTILITIES)
-				.register(entries -> entries.accept(testador));
+				.register(entries -> { entries.accept(testador); entries.accept(LANTERNA); });
 
 		ServerLifecycleEvents.SERVER_STARTED.register(Buracos::carregar);
 		ServerLifecycleEvents.SERVER_STOPPING.register(Buracos::descarregar);
+		ServerLifecycleEvents.SERVER_STOPPING.register(server -> LuzDaLanterna.limpar());
 		ServerChunkEvents.CHUNK_GENERATE.register((level, chunk) -> {
 			if (level.dimension() == Level.OVERWORLD && level.getRandom().nextInt(100) < Buracos.CHANCE) {
 				Buracos.PENDENTES.add(chunk.getPos().getMiddleBlockPosition(0));
@@ -52,6 +57,7 @@ public class BuracoMod implements ModInitializer {
 		});
 		ServerTickEvents.END_LEVEL_TICK.register(level -> {
 			if (level.dimension() == Level.OVERWORLD) Buracos.tick(level);
+			LuzDaLanterna.tick(level);
 		});
 	}
 }

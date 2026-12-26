@@ -293,7 +293,7 @@ public final class Buracos {
 		bau(level, salaChave, new ItemStack(BuracoMod.CHAVE));
 		// Um baú de suprimentos em lugar aleatório da caverna, com lanterna
 		BlockPos sup = new BlockPos(b.cx + r.nextInt(2 * R - 5) - (R - 3), piso + 1, b.cz + r.nextInt(2 * R - 5) - (R - 3));
-		bau(level, sup, new ItemStack(Items.BREAD, 8), new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.TORCH, 16));
+		bau(level, sup, new ItemStack(BuracoMod.LANTERNA), new ItemStack(Items.BREAD, 8), new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.TORCH, 16));
 		// Duas mudas plantadas na grama
 		for (int i = 0; i < 2; i++) {
 			BlockPos muda = new BlockPos(b.cx + (i == 0 ? -1 : 1) * (4 + r.nextInt(12)), piso + 1, b.cz + r.nextInt(3) - 1);
@@ -307,10 +307,8 @@ public final class Buracos {
 		level.setBlock(pos.below(), Blocks.COBBLESTONE.defaultBlockState(), FLAGS);
 		level.setBlock(pos.above(), Blocks.AIR.defaultBlockState(), FLAGS);
 		level.setBlock(pos, Blocks.CHEST.defaultBlockState(), Block.UPDATE_ALL);
-		level.setBlock(pos.east(), Blocks.LANTERN.defaultBlockState(), FLAGS);
-		level.setBlock(pos.east().below(), Blocks.COBBLESTONE.defaultBlockState(), FLAGS);
 		if (level.getBlockEntity(pos) instanceof Container c) {
-			for (int i = 0; i < itens.length; i++) c.setItem(11 + i * 2, itens[i]);
+			for (int i = 0; i < itens.length; i++) c.setItem(10 + i * 2, itens[i]);
 		}
 	}
 
@@ -653,7 +651,7 @@ public final class Buracos {
 
 		private static void molhar(ServerLevel level, BlockPos p, int nivel) {
 			BlockState s = level.getBlockState(p);
-			if (s.isAir() || s.is(Blocks.WATER) && s.getValue(LiquidBlock.LEVEL) > nivel) {
+			if (s.isAir() || s.is(Blocks.LIGHT) || s.is(Blocks.WATER) && s.getValue(LiquidBlock.LEVEL) > nivel) {
 				// 512 = não agenda o fluxo normal da água
 				level.setBlock(p, Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, nivel), FLAGS | 512);
 			}
@@ -665,7 +663,7 @@ public final class Buracos {
 				for (int i = 0; i < 40 && !frente.isEmpty(); i++) {
 					BlockPos p = frente.poll();
 					BlockState s = level.getBlockState(p);
-					if (!s.isAir() && !s.is(Blocks.WATER)) continue;
+					if (!s.isAir() && !s.is(Blocks.LIGHT) && !s.is(Blocks.WATER)) continue;
 					molhar(level, p, 7);
 					camada.add(p);
 					for (Direction d : Direction.Plane.HORIZONTAL) adicionar(p.relative(d));
