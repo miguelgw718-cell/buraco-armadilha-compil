@@ -19,7 +19,8 @@ import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 
 public class BuracoMod implements ModInitializer {
-	public static Block VIDRO;
+	public static Block VIDRO, PORTA;
+	public static Item CHAVE;
 
 	@Override
 	public void onInitialize() {
@@ -27,6 +28,14 @@ public class BuracoMod implements ModInitializer {
 				Identifier.fromNamespaceAndPath("buracoarmadilha", "vidro_indestrutivel"));
 		VIDRO = Registry.register(BuiltInRegistries.BLOCK, chaveVidro, new TransparentBlock(
 				BlockBehaviour.Properties.ofFullCopy(Blocks.GLASS).strength(-1.0F, 3600000.0F).setId(chaveVidro)));
+		ResourceKey<Block> chavePorta = ResourceKey.create(Registries.BLOCK,
+				Identifier.fromNamespaceAndPath("buracoarmadilha", "porta_trancada"));
+		PORTA = Registry.register(BuiltInRegistries.BLOCK, chavePorta, new PortaTrancada(
+				BlockBehaviour.Properties.ofFullCopy(Blocks.IRON_DOOR).strength(-1.0F, 3600000.0F).setId(chavePorta)));
+		ResourceKey<Item> chaveSaida = ResourceKey.create(Registries.ITEM,
+				Identifier.fromNamespaceAndPath("buracoarmadilha", "chave_da_saida"));
+		CHAVE = Registry.register(BuiltInRegistries.ITEM, chaveSaida,
+				new Item(new Item.Properties().setId(chaveSaida).stacksTo(1)));
 		ResourceKey<Item> key = ResourceKey.create(Registries.ITEM,
 				Identifier.fromNamespaceAndPath("buracoarmadilha", "testador_do_buraco"));
 		Item testador = Registry.register(BuiltInRegistries.ITEM, key,

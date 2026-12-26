@@ -32,11 +32,12 @@ public final class Buracos {
 	// Ajustes
 	static final int CHANCE = 1;          // % por chunk novo
 	static final int DIST_NATURAL = 500;  // distância mínima entre buracos
-	static final int DIST_TESTE = 80;     // distância mínima usando a chave
+	static final int DIST_TESTE = 100;     // distância mínima usando a chave
 	static final int R = 22;              // interior: 45 x 45
 	static final int FUNDO = 14;          // altura da caverna
 	static final int ROCHA = 5;           // espessura das paredes de pedra
-	static final int B = R + ROCHA + 1;   // onde fica a casca de bedrock
+	static final int MIOLO = R + ROCHA;   // caverna + paredes de pedra
+	static final int B = MIOLO + 16;      // casca de bedrock, depois do labirinto externo
 	static final int CHANCE_AGUA = 44;    // em 10000 (0,44%)
 
 	static final int TIMIDO = 0, FUGIU = 1, AMIGAVEL = 2, FECHANDO = 3, FECHADO = 4;
@@ -62,7 +63,7 @@ public final class Buracos {
 		try {
 			for (String linha : Files.readAllLines(arquivo)) {
 				int[] v = Arrays.stream(linha.split(",")).mapToInt(Integer::parseInt).toArray();
-				if (v.length != 16) continue; // buraco da versão antiga
+				if (v.length != 17) continue; // buraco da versão antiga
 				Buraco b = new Buraco();
 				b.cx = v[0]; b.cz = v[1]; b.teto = v[2]; b.estado = v[3]; b.mx = v[4];
 				b.mz = v[5]; b.lado = v[6]; b.desvio = v[7]; b.feitos = v[8]; b.paredes = v[9];
@@ -78,7 +79,7 @@ public final class Buracos {
 		if (arquivo == null) return;
 		List<String> linhas = LISTA.stream().map(b -> b.cx + "," + b.cz + "," + b.teto + "," + b.estado + ","
 				+ b.mx + "," + b.mz + "," + b.lado + "," + b.desvio + "," + b.feitos + "," + b.paredes + ","
-				+ b.fx + "," + b.fz + "," + b.agua + "," + b.rx + "," + b.ry + "," + b.rz).toList();
+				+ b.fx + "," + b.fz + "," + b.agua + "," + b.rx + "," + b.ry + "," + b.rz + ",3").toList();
 		try {
 			Files.write(arquivo, linhas);
 		} catch (IOException e) {
@@ -104,8 +105,8 @@ public final class Buracos {
 			if (Math.hypot(b.cx - cx, b.cz - cz) < distancia) return false;
 		}
 		int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
-		for (int dx = -B; dx <= B; dx += 14) {
-			for (int dz = -B; dz <= B; dz += 14) {
+		for (int dx = -B; dx <= B; dx += 17) {
+			for (int dz = -B; dz <= B; dz += 17) {
 				int h = altura(level, cx + dx, cz + dz);
 				if (level.getHeight(Heightmap.Types.MOTION_BLOCKING, cx + dx, cz + dz) > h
 						&& !level.getFluidState(new BlockPos(cx + dx, h, cz + dz)).isEmpty()) return false;
@@ -147,7 +148,7 @@ public final class Buracos {
 		int n = r.nextInt(100);
 		if (n < 2) return minerio(r);
 		Block bl = n < 50 ? Blocks.STONE : n < 62 ? Blocks.ANDESITE : n < 72 ? Blocks.DIORITE
-				: n < 82 ? Blocks.GRANITE : n < 91 ? Blocks.TUFF : n < 99 ? Blocks.DEEPSLATE : Blocks.GLOWSTONE;
+				: n < 82 ? Blocks.GRANITE : n < 91 ? Blocks.TUFF : Blocks.DEEPSLATE;
 		return bl.defaultBlockState();
 	}
 
@@ -174,6 +175,7 @@ public final class Buracos {
 					BlockState s;
 					if (y == piso - 3) s = Blocks.BEDROCK.defaultBlockState();
 					else if (y <= piso) s = r.nextInt(100) < 14 ? minerio(r) : rocha(r);
+					else if (y == b.teto && Math.max(Math.abs(dx), Math.abs(dz)) > MIOLO) s = Blocks.BEDROCK.defaultBlockState();
 					else if (naRocha || y == b.teto) s = parede(r);
 					else if (y == b.teto - 1 && r.nextInt(100) < 30) s = rocha(r);
 					else s = ar;
@@ -194,10 +196,8 @@ public final class Buracos {
 					h = Math.max(0, Math.min(2, (int) Math.round(onda * 0.8) + (r.nextInt(100) < 7 ? 1 : 0)));
 				}
 				for (int k = 1; k <= h; k++) por(level, b.cx + dx, piso + k, b.cz + dz, rocha(r));
-				if (Math.floorMod(dx, 6) == 0 && Math.floorMod(dz, 6) == 0) {
-					por(level, b.cx + dx, piso + h, b.cz + dz, Blocks.GLOWSTONE.defaultBlockState());
-					por(level, b.cx + dx, b.teto - 1, b.cz + dz,
-							Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true));
+				if (Math.floorMod(dx, 11) == 0 && Math.floorMod(dz, 11) == 0) {
+					por(level, b.cx + dx, piso + h + 1, b.cz + dz, Blocks.SOUL_LANTERN.defaultBlockState());
 				}
 			}
 		}
@@ -206,39 +206,70 @@ public final class Buracos {
 		labirinto(level, b, r, 1, -1);
 		mina(level, b, r);
 
-		// Buracos nas paredes de pedra
-		for (int i = 0; i < 16; i++) {
-			Direction d = Direction.from2DDataValue(r.nextInt(4));
-			int lat = r.nextInt(2 * R - 4) - (R - 2);
-			cavar(level, b, d, R, R + 2 + r.nextInt(ROCHA - 1), lat, lat + r.nextInt(2), 2 + r.nextInt(2));
-		}
+		Direction d = Direction.from2DDataValue(b.lado), j = d.getOpposite();
+		int jan = -b.desvio;
 
-		// Janela de vidro indestrutível, no lado oposto à porta
-		Direction j = Direction.from2DDataValue((b.lado + 2) % 4);
-		int lat = -b.desvio;
-		for (int i = B + 1; i <= B + 4; i++) {
-			for (int l = -2; l <= 2; l++) {
-				for (int k = 0; k <= 4; k++) {
-					boolean dentro = i < B + 4 && Math.abs(l) < 2 && k > 0 && k < 4;
-					BlockState s = dentro ? ar : k == 0 || i == B + 4
-							? (r.nextInt(3) == 0 ? Blocks.DIAMOND_ORE : Blocks.AMETHYST_BLOCK).defaultBlockState() : rocha(r);
-					level.setBlock(ponto(b, j, i, lat + l, k), s, FLAGS);
+		// Buracos naturais de vários tamanhos na camada de pedra
+		for (int i = 0; i < 26; i++) {
+			Direction face = Direction.from2DDataValue(r.nextInt(4));
+			int lat = r.nextInt(2 * R - 4) - (R - 2);
+			if (face == d && Math.abs(lat - b.desvio) < 7 || face == j && Math.abs(lat - jan) < 6) continue;
+			double largura = 1 + r.nextDouble() * 2.5, alto = 1 + r.nextDouble() * 2, fundo = 1 + r.nextDouble() * 3.5;
+			int meio = 1 + r.nextInt(3);
+			for (int a = 0; a <= (int) fundo; a++) {
+				for (int l = -4; l <= 4; l++) {
+					for (int k = 1; k <= 7; k++) {
+						double n = Math.pow(a / fundo, 2) + Math.pow(l / largura, 2) + Math.pow((k - meio) / alto, 2);
+						if (n <= 0.8 + r.nextDouble() * 0.5) level.setBlock(ponto(b, face, R + 1 + a, lat + l, k), ar, FLAGS);
+					}
 				}
 			}
 		}
-		level.setBlock(ponto(b, j, B + 2, lat, 1), Blocks.LANTERN.defaultBlockState(), FLAGS);
-		cavar(level, b, j, R - 1, B - 1, lat - 2, lat + 2, 4);
-		for (int l = -1; l <= 1; l++) {
-			for (int k = 2; k <= 3; k++) {
-				level.setBlock(ponto(b, j, B, lat + l, k), BuracoMod.VIDRO.defaultBlockState(), FLAGS);
+
+		List<BlockPos> salas = labirintoExterno(level, b, r, d);
+
+		// Corredores tortos ligando a caverna ao labirinto externo
+		for (int i = 0; i < 8; i++) {
+			Direction face = Direction.from2DDataValue(i % 4);
+			int lat = r.nextInt(2 * R - 8) - (R - 4);
+			if (face == d && Math.abs(lat - b.desvio) < 10) lat = b.desvio + (b.desvio > 0 ? -12 : 12);
+			if (face == j && Math.abs(lat - jan) < 6) lat += jan > 0 ? -9 : 9;
+			for (int a = R; a <= MIOLO + 4; a++) {
+				if (r.nextInt(3) == 0) lat += r.nextBoolean() ? 1 : -1;
+				cavar(level, b, face, a, a, lat, lat + 1, 2 + r.nextInt(2));
 			}
 		}
-		level.setBlock(ponto(b, j, R + 3, lat, 4), Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true), FLAGS);
 
-		// Porta de saída (sem bedrock) e escada até a superfície
-		Direction d = Direction.from2DDataValue(b.lado), lateral = d.getClockWise();
-		cavar(level, b, d, R - 1, B - 1, b.desvio - 1, b.desvio + 1, 3);
-		level.setBlock(ponto(b, d, R + 3, b.desvio, 3), Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true), FLAGS);
+		// Janela de vidro indestrutível numa parede da caverna
+		for (int a = R + 1; a <= R + 4; a++) {
+			for (int l = -2; l <= 2; l++) {
+				for (int k = 0; k <= 4; k++) {
+					boolean dentro = a < R + 4 && Math.abs(l) < 2 && k > 0 && k < 4;
+					BlockState s = dentro ? ar : k == 0 || a == R + 4
+							? (r.nextInt(3) == 0 ? Blocks.DIAMOND_ORE : Blocks.AMETHYST_BLOCK).defaultBlockState() : rocha(r);
+					level.setBlock(ponto(b, j, a, jan + l, k), s, FLAGS);
+				}
+			}
+		}
+		level.setBlock(ponto(b, j, R + 3, jan, 1), Blocks.SOUL_LANTERN.defaultBlockState(), FLAGS);
+		cavar(level, b, j, R - 1, R, jan - 1, jan + 1, 3);
+		for (int l = -1; l <= 1; l++) {
+			for (int k = 2; k <= 3; k++) {
+				level.setBlock(ponto(b, j, R + 1, jan + l, k), BuracoMod.VIDRO.defaultBlockState(), FLAGS);
+			}
+		}
+
+		// Porta trancada na parede, com passagem revestida de bedrock até a escada
+		cavar(level, b, d, R - 2, R, b.desvio - 1, b.desvio + 1, 3);
+		for (int a = R + 1; a <= B; a++) {
+			for (int l = -1; l <= 1; l++) {
+				for (int k = 0; k <= 4; k++) {
+					boolean vao = l == 0 && k >= 1 && k <= 3 && a > R + 1;
+					level.setBlock(ponto(b, d, a, b.desvio + l, k), vao ? ar : Blocks.BEDROCK.defaultBlockState(), FLAGS);
+				}
+			}
+		}
+		Direction lateral = d.getClockWise();
 		BlockPos porta = ponto(b, d, B, b.desvio, 1);
 		for (int i = 1; i <= 48; i++) {
 			BlockPos degrau = porta.relative(d, i).above(i - 1);
@@ -252,9 +283,105 @@ public final class Buracos {
 			if (degrau.getY() >= altura(level, degrau.getX(), degrau.getZ())) break;
 			level.setBlock(degrau.above(3), Blocks.COBBLESTONE.defaultBlockState(), FLAGS);
 		}
-		BlockState folha = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, d);
-		level.setBlock(porta, folha.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER), FLAGS);
-		level.setBlock(porta.above(), folha.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), FLAGS);
+		BlockPos entrada = ponto(b, d, R + 1, b.desvio, 1);
+		BlockState folha = BuracoMod.PORTA.defaultBlockState().setValue(DoorBlock.FACING, d);
+		level.setBlock(entrada, folha.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER), FLAGS);
+		level.setBlock(entrada.above(), folha.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), FLAGS);
+
+		// A chave fica na sala mais distante da porta
+		BlockPos salaChave = salas.stream().max(Comparator.comparingDouble(p -> p.distSqr(entrada))).orElseThrow();
+		bau(level, salaChave, new ItemStack(BuracoMod.CHAVE));
+		// Um baú de suprimentos em lugar aleatório da caverna, com lanterna
+		BlockPos sup = new BlockPos(b.cx + r.nextInt(2 * R - 5) - (R - 3), piso + 1, b.cz + r.nextInt(2 * R - 5) - (R - 3));
+		bau(level, sup, new ItemStack(Items.BREAD, 8), new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.TORCH, 16));
+		// Duas mudas plantadas na grama
+		for (int i = 0; i < 2; i++) {
+			BlockPos muda = new BlockPos(b.cx + (i == 0 ? -1 : 1) * (4 + r.nextInt(12)), piso + 1, b.cz + r.nextInt(3) - 1);
+			level.setBlock(muda.below(), Blocks.GRASS_BLOCK.defaultBlockState(), FLAGS);
+			level.setBlock(muda.above(), ar, FLAGS);
+			level.setBlock(muda, Blocks.OAK_SAPLING.defaultBlockState(), FLAGS);
+		}
+	}
+
+	private static void bau(ServerLevel level, BlockPos pos, ItemStack... itens) {
+		level.setBlock(pos.below(), Blocks.COBBLESTONE.defaultBlockState(), FLAGS);
+		level.setBlock(pos.above(), Blocks.AIR.defaultBlockState(), FLAGS);
+		level.setBlock(pos, Blocks.CHEST.defaultBlockState(), Block.UPDATE_ALL);
+		level.setBlock(pos.east(), Blocks.LANTERN.defaultBlockState(), FLAGS);
+		level.setBlock(pos.east().below(), Blocks.COBBLESTONE.defaultBlockState(), FLAGS);
+		if (level.getBlockEntity(pos) instanceof Container c) {
+			for (int i = 0; i < itens.length; i++) c.setItem(11 + i * 2, itens[i]);
+		}
+	}
+
+	/** Corredores e salas em volta da caverna. Nenhum deles leva à saída. Devolve o centro das salas. */
+	private static List<BlockPos> labirintoExterno(ServerLevel level, Buraco b, Random r, Direction d) {
+		int ini = -(B - 3), n = (2 * (B - 3)) / 3;
+		boolean[][] pode = new boolean[n][n], visto = new boolean[n][n];
+		List<int[]> celulas = new ArrayList<>();
+		Direction lat = d.getClockWise();
+		for (int i = 0; i < n; i++) {
+			for (int k = 0; k < n; k++) {
+				boolean ok = true;
+				for (int q = 0; q < 4; q++) {
+					int x = ini + 3 * i + q % 2, z = ini + 3 * k + q / 2;
+					int dist = Math.max(Math.abs(x), Math.abs(z));
+					boolean naPassagem = x * d.getStepX() + z * d.getStepZ() > R
+							&& Math.abs(x * lat.getStepX() + z * lat.getStepZ() - b.desvio) <= 2;
+					ok &= dist > MIOLO && dist < B - 1 && !naPassagem;
+				}
+				pode[i][k] = ok;
+				if (ok) celulas.add(new int[]{i, k});
+			}
+		}
+		Deque<int[]> pilha = new ArrayDeque<>();
+		int[] primeira = celulas.get(r.nextInt(celulas.size()));
+		pilha.push(primeira);
+		visto[primeira[0]][primeira[1]] = true;
+		int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+		List<int[]> abertas = new ArrayList<>();
+		while (!pilha.isEmpty()) {
+			int[] c = pilha.peek();
+			List<int[]> viz = new ArrayList<>();
+			for (int[] v : dirs) {
+				int i = c[0] + v[0], k = c[1] + v[1];
+				if (i >= 0 && k >= 0 && i < n && k < n && pode[i][k] && !visto[i][k]) viz.add(new int[]{i, k});
+			}
+			if (viz.isEmpty()) { pilha.pop(); continue; }
+			int[] p = viz.get(r.nextInt(viz.size()));
+			visto[p[0]][p[1]] = true;
+			pilha.push(p);
+			abertas.add(p);
+			int x0 = ini + 3 * Math.min(c[0], p[0]), x1 = ini + 3 * Math.max(c[0], p[0]) + 1;
+			int z0 = ini + 3 * Math.min(c[1], p[1]), z1 = ini + 3 * Math.max(c[1], p[1]) + 1;
+			for (int x = x0; x <= x1; x++) {
+				for (int z = z0; z <= z1; z++) {
+					int alt = r.nextInt(100) < 15 ? 4 : 3;
+					for (int y = 1; y <= alt; y++) por(level, b.cx + x, b.piso() + y, b.cz + z, Blocks.AIR.defaultBlockState());
+				}
+			}
+		}
+		// Salas 5x5 espalhadas
+		List<BlockPos> salas = new ArrayList<>();
+		Collections.shuffle(abertas, r);
+		for (int[] c : abertas) {
+			int x = ini + 3 * c[0], z = ini + 3 * c[1];
+			int dist = Math.max(Math.abs(x), Math.abs(z));
+			BlockPos centro = new BlockPos(b.cx + x, b.piso() + 1, b.cz + z);
+			boolean longe = salas.stream().allMatch(o -> o.distSqr(centro) > 196);
+			boolean foraDaPassagem = x * d.getStepX() + z * d.getStepZ() <= R
+					|| Math.abs(x * lat.getStepX() + z * lat.getStepZ() - b.desvio) > 5;
+			if (dist < MIOLO + 4 || dist > B - 5 || !longe || !foraDaPassagem) continue;
+			for (int dx = -2; dx <= 2; dx++) {
+				for (int dz = -2; dz <= 2; dz++) {
+					for (int y = 0; y < 4; y++) por(level, centro.getX() + dx, centro.getY() + y, centro.getZ() + dz, Blocks.AIR.defaultBlockState());
+				}
+			}
+			if (salas.size() % 3 == 0) level.setBlock(centro.offset(2, 0, 2), Blocks.SOUL_LANTERN.defaultBlockState(), FLAGS);
+			salas.add(centro);
+			if (salas.size() == 10) break;
+		}
+		return salas;
 	}
 
 	private static void labirinto(ServerLevel level, Buraco b, Random r, int sx, int sz) {
@@ -285,7 +412,7 @@ public final class Buracos {
 				int x = b.cx + sx * (3 + i), z = b.cz + sz * (3 + j);
 				int alt = 3 + r.nextInt(2);
 				for (int y = 1; y <= alt; y++) por(level, x, b.piso() + y, z, r.nextInt(100) < 45 ? minerio(r) : rocha(r));
-				if (r.nextInt(100) < 8) por(level, x, b.piso() + alt + 1, z, Blocks.LANTERN.defaultBlockState());
+				if (r.nextInt(100) < 2) por(level, x, b.piso() + alt + 1, z, Blocks.LANTERN.defaultBlockState());
 			}
 		}
 	}
@@ -310,13 +437,6 @@ public final class Buracos {
 			int x = b.cx + 3 + r.nextInt(18), z = b.cz + (r.nextBoolean() ? 8 : 14) + r.nextInt(2);
 			BlockState s = minerio(r);
 			for (int k = 0; k <= r.nextInt(3); k++) por(level, x, y + k, z, s);
-		}
-		BlockPos bau = new BlockPos(b.cx + 20, y, b.cz + 20);
-		level.setBlock(bau, Blocks.CHEST.defaultBlockState(), Block.UPDATE_ALL);
-		if (level.getBlockEntity(bau) instanceof Container c) {
-			c.setItem(11, new ItemStack(Items.BREAD, 8));
-			c.setItem(13, new ItemStack(Items.IRON_PICKAXE));
-			c.setItem(15, new ItemStack(Items.TORCH, 32));
 		}
 	}
 
@@ -389,7 +509,7 @@ public final class Buracos {
 			if (b.estado == FECHANDO) { fechar(level, b); continue; }
 			for (ServerPlayer p : level.players()) {
 				if (p.isSpectator()) continue;
-				boolean dentro = Math.abs(p.getX() - b.cx - 0.5) <= B - 0.5 && Math.abs(p.getZ() - b.cz - 0.5) <= B - 0.5
+				boolean dentro = Math.abs(p.getX() - b.cx - 0.5) <= MIOLO && Math.abs(p.getZ() - b.cz - 0.5) <= MIOLO
 						&& p.getY() < b.teto - 1 && p.getY() > b.piso() - 3;
 				if (dentro) {
 					p.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 160));
@@ -423,19 +543,15 @@ public final class Buracos {
 	private static void montarFilas(Buraco b) {
 		List<BlockPos> primeiro = new ArrayList<>(), teto = new ArrayList<>(), paredes = new ArrayList<>();
 		Set<BlockPos> livres = new HashSet<>();
-		Direction d = Direction.from2DDataValue(b.lado), j = d.getOpposite();
-		livres.add(ponto(b, d, B, b.desvio, 1));
-		livres.add(ponto(b, d, B, b.desvio, 2));
-		for (int l = -1; l <= 1; l++) {
-			for (int k = 2; k <= 3; k++) livres.add(ponto(b, j, B, -b.desvio + l, k));
-		}
+		Direction d = Direction.from2DDataValue(b.lado);
+		for (int k = 1; k <= 3; k++) livres.add(ponto(b, d, B, b.desvio, k));
 		Set<Long> naBoca = new HashSet<>();
 		for (int[] c : boca(b.mx, b.mz)) naBoca.add(BlockPos.asLong(b.mx + c[0], b.teto, b.mz + c[1]));
 		for (int dx = -B; dx <= B; dx++) {
 			for (int dz = -B; dz <= B; dz++) {
 				BlockPos alto = new BlockPos(b.cx + dx, b.teto, b.cz + dz);
 				if (naBoca.contains(alto.asLong())) primeiro.add(alto);
-				else teto.add(alto);
+				else if (Math.max(Math.abs(dx), Math.abs(dz)) <= MIOLO) teto.add(alto);
 				if (Math.abs(dx) != B && Math.abs(dz) != B) continue;
 				for (int y = b.piso() - 2; y < b.teto; y++) {
 					BlockPos pos = new BlockPos(b.cx + dx, y, b.cz + dz);
@@ -489,6 +605,7 @@ public final class Buracos {
 		Direction d = Math.abs(px) > Math.abs(pz) ? (px > 0 ? Direction.EAST : Direction.WEST)
 				: (pz > 0 ? Direction.SOUTH : Direction.NORTH);
 		int lat = level.getRandom().nextInt(7) - 3;
+		if (d == Direction.from2DDataValue(b.lado) && Math.abs(lat - b.desvio) < 4) lat = b.desvio + 5;
 		cavar(level, b, d, R - 1, R, lat, lat, 2);
 		BlockPos pos = ponto(b, d, R + 1, lat, 2);
 		level.setBlock(pos, Blocks.CRACKED_STONE_BRICKS.defaultBlockState(), FLAGS);
