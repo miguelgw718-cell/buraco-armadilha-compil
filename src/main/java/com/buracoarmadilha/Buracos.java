@@ -7,6 +7,9 @@ import java.util.*;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -63,7 +66,7 @@ public final class Buracos {
 		try {
 			for (String linha : Files.readAllLines(arquivo)) {
 				int[] v = Arrays.stream(linha.split(",")).mapToInt(Integer::parseInt).toArray();
-				if (v.length != 17) continue; // buraco da versão antiga
+				if (v.length != 17 || v[16] != 4) continue; // buraco da versão antiga
 				Buraco b = new Buraco();
 				b.cx = v[0]; b.cz = v[1]; b.teto = v[2]; b.estado = v[3]; b.mx = v[4];
 				b.mz = v[5]; b.lado = v[6]; b.desvio = v[7]; b.feitos = v[8]; b.paredes = v[9];
@@ -79,7 +82,7 @@ public final class Buracos {
 		if (arquivo == null) return;
 		List<String> linhas = LISTA.stream().map(b -> b.cx + "," + b.cz + "," + b.teto + "," + b.estado + ","
 				+ b.mx + "," + b.mz + "," + b.lado + "," + b.desvio + "," + b.feitos + "," + b.paredes + ","
-				+ b.fx + "," + b.fz + "," + b.agua + "," + b.rx + "," + b.ry + "," + b.rz + ",3").toList();
+				+ b.fx + "," + b.fz + "," + b.agua + "," + b.rx + "," + b.ry + "," + b.rz + ",4").toList();
 		try {
 			Files.write(arquivo, linhas);
 		} catch (IOException e) {
@@ -155,6 +158,11 @@ public final class Buracos {
 	/** Ponto a "dist" blocos do centro na direção d, deslocado "lat" para o lado. */
 	private static BlockPos ponto(Buraco b, Direction d, int dist, int lat, int altura) {
 		return new BlockPos(b.cx, b.piso() + altura, b.cz).relative(d, dist).relative(d.getClockWise(), lat);
+	}
+
+	/** Camada da porta (1 = chão), fixa para cada buraco. */
+	private static int alturaPorta(Buraco b) {
+		return 1 + new Random(BlockPos.asLong(b.cx, b.desvio, b.cz)).nextInt(9);
 	}
 
 	private static void cavar(ServerLevel level, Buraco b, Direction d, int de, int ate, int lat1, int lat2, int alt) {
@@ -260,17 +268,29 @@ public final class Buracos {
 		}
 
 		// Porta trancada na parede, com passagem revestida de bedrock até a escada
-		cavar(level, b, d, R - 2, R, b.desvio - 1, b.desvio + 1, 3);
+		int h = alturaPorta(b), lado = b.desvio > 0 ? -1 : 1;
+		// plataforma em frente à porta e escada de pedra até o chão
+		for (int passo = 0; passo < Math.max(h, 2); passo++) {
+			int topo = passo == 0 ? h - 1 : h - 1 - (passo - 1);
+			int de = passo == 0 ? -1 : passo + 1, ate = passo == 0 ? 1 : passo + 1;
+			for (int l = de; l <= ate; l++) {
+				int lat = b.desvio + (passo == 0 ? l : lado * l);
+				for (int a = R - 1; a <= R; a++) {
+					for (int k = 1; k <= topo; k++) level.setBlock(ponto(b, d, a, lat, k), rocha(r), FLAGS);
+					for (int k = topo + 1; k <= topo + 4 && piso + k < b.teto; k++) level.setBlock(ponto(b, d, a, lat, k), ar, FLAGS);
+				}
+			}
+		}
 		for (int a = R + 1; a <= B; a++) {
 			for (int l = -1; l <= 1; l++) {
-				for (int k = 0; k <= 4; k++) {
-					boolean vao = l == 0 && k >= 1 && k <= 3 && a > R + 1;
+				for (int k = h - 1; k <= h + 3; k++) {
+					boolean vao = l == 0 && k >= h && k <= h + 2 && a > R + 1;
 					level.setBlock(ponto(b, d, a, b.desvio + l, k), vao ? ar : Blocks.BEDROCK.defaultBlockState(), FLAGS);
 				}
 			}
 		}
 		Direction lateral = d.getClockWise();
-		BlockPos porta = ponto(b, d, B, b.desvio, 1);
+		BlockPos porta = ponto(b, d, B, b.desvio, h);
 		for (int i = 1; i <= 48; i++) {
 			BlockPos degrau = porta.relative(d, i).above(i - 1);
 			level.setBlock(degrau.below(), Blocks.COBBLESTONE.defaultBlockState(), FLAGS);
@@ -283,7 +303,7 @@ public final class Buracos {
 			if (degrau.getY() >= altura(level, degrau.getX(), degrau.getZ())) break;
 			level.setBlock(degrau.above(3), Blocks.COBBLESTONE.defaultBlockState(), FLAGS);
 		}
-		BlockPos entrada = ponto(b, d, R + 1, b.desvio, 1);
+		BlockPos entrada = ponto(b, d, R + 1, b.desvio, h);
 		BlockState folha = BuracoMod.PORTA.defaultBlockState().setValue(DoorBlock.FACING, d);
 		level.setBlock(entrada, folha.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER), FLAGS);
 		level.setBlock(entrada.above(), folha.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), FLAGS);
@@ -542,7 +562,7 @@ public final class Buracos {
 		List<BlockPos> primeiro = new ArrayList<>(), teto = new ArrayList<>(), paredes = new ArrayList<>();
 		Set<BlockPos> livres = new HashSet<>();
 		Direction d = Direction.from2DDataValue(b.lado);
-		for (int k = 1; k <= 3; k++) livres.add(ponto(b, d, B, b.desvio, k));
+		for (int k = 0; k <= 2; k++) livres.add(ponto(b, d, B, b.desvio, alturaPorta(b) + k));
 		Set<Long> naBoca = new HashSet<>();
 		for (int[] c : boca(b.mx, b.mz)) naBoca.add(BlockPos.asLong(b.mx + c[0], b.teto, b.mz + c[1]));
 		for (int dx = -B; dx <= B; dx++) {
@@ -597,15 +617,37 @@ public final class Buracos {
 	}
 
 	// ---------- água ----------
+	/** Usado pelo procurador: aponta o bloco rachado mais próximo. */
+	static void procurar(ServerLevel level, ServerPlayer p) {
+		Buraco perto = LISTA.stream().filter(b -> b.agua == 1)
+				.min(Comparator.comparingDouble(b -> p.distanceToSqr(b.rx + 0.5, b.ry + 0.5, b.rz + 0.5))).orElse(null);
+		if (perto == null) {
+			p.sendOverlayMessage(Component.literal("Nenhum bloco rachado. Ele surge quando um buraco te prende."));
+			return;
+		}
+		Vec3 olho = p.getEyePosition();
+		Vec3 alvo = new Vec3(perto.rx + 0.5, perto.ry + 0.5, perto.rz + 0.5);
+		Vec3 rumo = alvo.subtract(olho);
+		double dist = rumo.length();
+		for (double i = 1.5; i < Math.min(dist, 16); i += 0.7) {
+			Vec3 ponto = olho.add(rumo.scale(i / dist));
+			level.sendParticles(ParticleTypes.END_ROD, ponto.x, ponto.y - 0.3, ponto.z, 1, 0, 0, 0, 0);
+		}
+		level.sendParticles(ParticleTypes.END_ROD, alvo.x, alvo.y, alvo.z, 40, 0.6, 0.6, 0.6, 0);
+		p.sendOverlayMessage(Component.literal("Bloco rachado a " + (int) dist + " blocos: X " + perto.rx + " Y " + perto.ry + " Z " + perto.rz));
+	}
+
 	private static void rachar(ServerLevel level, Buraco b, ServerPlayer p) {
 		// parede mais próxima do jogador
 		double px = p.getX() - b.cx, pz = p.getZ() - b.cz;
 		Direction d = Math.abs(px) > Math.abs(pz) ? (px > 0 ? Direction.EAST : Direction.WEST)
 				: (pz > 0 ? Direction.SOUTH : Direction.NORTH);
 		int lat = level.getRandom().nextInt(7) - 3;
-		if (d == Direction.from2DDataValue(b.lado) && Math.abs(lat - b.desvio) < 4) lat = b.desvio + 5;
+		Direction porta = Direction.from2DDataValue(b.lado);
+		if (d == porta) d = d.getClockWise(); // nunca embaixo da escada da porta
+		if (d == porta.getOpposite() && Math.abs(lat + b.desvio) < 4) lat = -b.desvio + 5; // longe da janela
 		cavar(level, b, d, R - 1, R, lat, lat, 2);
-		BlockPos pos = ponto(b, d, R + 1, lat, 2);
+		BlockPos pos = ponto(b, d, R + 1, lat, 1); // sempre na primeira camada
 		level.setBlock(pos, Blocks.CRACKED_STONE_BRICKS.defaultBlockState(), FLAGS);
 		b.rx = pos.getX(); b.ry = pos.getY(); b.rz = pos.getZ();
 		b.agua = 1;

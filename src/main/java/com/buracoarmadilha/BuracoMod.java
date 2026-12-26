@@ -40,12 +40,16 @@ public class BuracoMod implements ModInitializer {
 				Identifier.fromNamespaceAndPath("buracoarmadilha", "lanterna_de_mao"));
 		LANTERNA = Registry.register(BuiltInRegistries.ITEM, chaveLanterna,
 				new Item(new Item.Properties().setId(chaveLanterna).stacksTo(1)));
+		ResourceKey<Item> chaveProcurador = ResourceKey.create(Registries.ITEM,
+				Identifier.fromNamespaceAndPath("buracoarmadilha", "procurador_do_bloco_rachado"));
+		Item procurador = Registry.register(BuiltInRegistries.ITEM, chaveProcurador,
+				new ProcuradorItem(new Item.Properties().setId(chaveProcurador).stacksTo(1)));
 		ResourceKey<Item> key = ResourceKey.create(Registries.ITEM,
 				Identifier.fromNamespaceAndPath("buracoarmadilha", "testador_do_buraco"));
 		Item testador = Registry.register(BuiltInRegistries.ITEM, key,
 				new TestadorItem(new Item.Properties().setId(key).stacksTo(1)));
 		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.TOOLS_AND_UTILITIES)
-				.register(entries -> { entries.accept(testador); entries.accept(LANTERNA); });
+				.register(entries -> { entries.accept(testador); entries.accept(LANTERNA); entries.accept(procurador); });
 
 		ServerLifecycleEvents.SERVER_STARTED.register(Buracos::carregar);
 		ServerLifecycleEvents.SERVER_STOPPING.register(Buracos::descarregar);
