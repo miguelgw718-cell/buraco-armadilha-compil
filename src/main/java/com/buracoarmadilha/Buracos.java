@@ -21,6 +21,8 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LanternBlock;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -33,7 +35,9 @@ public final class Buracos {
 	static final int DIST_TESTE = 80;     // distância mínima usando a chave
 	static final int R = 22;              // interior: 45 x 45
 	static final int FUNDO = 14;          // altura da caverna
-	static final int INTERVALO = 2;       // ticks entre cada grupo de 3 bedrocks
+	static final int ROCHA = 5;           // espessura das paredes de pedra
+	static final int B = R + ROCHA + 1;   // onde fica a casca de bedrock
+	static final int CHANCE_AGUA = 44;    // em 10000 (0,44%)
 
 	static final int TIMIDO = 0, FUGIU = 1, AMIGAVEL = 2, FECHANDO = 3, FECHADO = 4;
 	static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
@@ -43,8 +47,10 @@ public final class Buracos {
 	private static int ticks;
 
 	static final class Buraco {
-		int cx, cz, teto, estado, mx, mz, lado, desvio, feitos;
-		List<BlockPos> fila;
+		int cx, cz, teto, estado, mx, mz, lado, desvio, feitos, paredes, fx, fz, agua, rx, ry, rz;
+		List<BlockPos> filaTeto, filaParede;
+		int blocosBoca, espera;
+		Enchente enchente;
 		int piso() { return teto - FUNDO; }
 	}
 
@@ -56,9 +62,11 @@ public final class Buracos {
 		try {
 			for (String linha : Files.readAllLines(arquivo)) {
 				int[] v = Arrays.stream(linha.split(",")).mapToInt(Integer::parseInt).toArray();
+				if (v.length != 16) continue; // buraco da versão antiga
 				Buraco b = new Buraco();
 				b.cx = v[0]; b.cz = v[1]; b.teto = v[2]; b.estado = v[3]; b.mx = v[4];
-				b.mz = v[5]; b.lado = v[6]; b.desvio = v[7]; b.feitos = v[8];
+				b.mz = v[5]; b.lado = v[6]; b.desvio = v[7]; b.feitos = v[8]; b.paredes = v[9];
+				b.fx = v[10]; b.fz = v[11]; b.agua = v[12]; b.rx = v[13]; b.ry = v[14]; b.rz = v[15];
 				LISTA.add(b);
 			}
 		} catch (IOException | RuntimeException e) {
@@ -69,7 +77,8 @@ public final class Buracos {
 	static void salvar() {
 		if (arquivo == null) return;
 		List<String> linhas = LISTA.stream().map(b -> b.cx + "," + b.cz + "," + b.teto + "," + b.estado + ","
-				+ b.mx + "," + b.mz + "," + b.lado + "," + b.desvio + "," + b.feitos).toList();
+				+ b.mx + "," + b.mz + "," + b.lado + "," + b.desvio + "," + b.feitos + "," + b.paredes + ","
+				+ b.fx + "," + b.fz + "," + b.agua + "," + b.rx + "," + b.ry + "," + b.rz).toList();
 		try {
 			Files.write(arquivo, linhas);
 		} catch (IOException e) {
@@ -95,8 +104,8 @@ public final class Buracos {
 			if (Math.hypot(b.cx - cx, b.cz - cz) < distancia) return false;
 		}
 		int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
-		for (int dx = -R; dx <= R; dx += 11) {
-			for (int dz = -R; dz <= R; dz += 11) {
+		for (int dx = -B; dx <= B; dx += 14) {
+			for (int dz = -B; dz <= B; dz += 14) {
 				int h = altura(level, cx + dx, cz + dz);
 				if (level.getHeight(Heightmap.Types.MOTION_BLOCKING, cx + dx, cz + dz) > h
 						&& !level.getFluidState(new BlockPos(cx + dx, h, cz + dz)).isEmpty()) return false;
@@ -134,39 +143,103 @@ public final class Buracos {
 		return b.defaultBlockState();
 	}
 
+	private static BlockState parede(Random r) {
+		int n = r.nextInt(100);
+		if (n < 2) return minerio(r);
+		Block bl = n < 50 ? Blocks.STONE : n < 62 ? Blocks.ANDESITE : n < 72 ? Blocks.DIORITE
+				: n < 82 ? Blocks.GRANITE : n < 91 ? Blocks.TUFF : n < 99 ? Blocks.DEEPSLATE : Blocks.GLOWSTONE;
+		return bl.defaultBlockState();
+	}
+
+	/** Ponto a "dist" blocos do centro na direção d, deslocado "lat" para o lado. */
+	private static BlockPos ponto(Buraco b, Direction d, int dist, int lat, int altura) {
+		return new BlockPos(b.cx, b.piso() + altura, b.cz).relative(d, dist).relative(d.getClockWise(), lat);
+	}
+
+	private static void cavar(ServerLevel level, Buraco b, Direction d, int de, int ate, int lat1, int lat2, int alt) {
+		for (int i = de; i <= ate; i++) {
+			for (int l = lat1; l <= lat2; l++) {
+				for (int k = 1; k <= alt; k++) level.setBlock(ponto(b, d, i, l, k), Blocks.AIR.defaultBlockState(), FLAGS);
+			}
+		}
+	}
+
 	private static void construir(ServerLevel level, Buraco b, Random r) {
-		int piso = b.piso(), borda = R + 1;
+		int piso = b.piso();
 		BlockState ar = Blocks.AIR.defaultBlockState();
-		// Casca, chão (com minérios) e a bedrock 3 blocos abaixo do chão
-		for (int dx = -borda; dx <= borda; dx++) {
-			for (int dz = -borda; dz <= borda; dz++) {
-				boolean parede = Math.abs(dx) == borda || Math.abs(dz) == borda;
+		for (int dx = -B; dx <= B; dx++) {
+			for (int dz = -B; dz <= B; dz++) {
+				boolean naRocha = Math.max(Math.abs(dx), Math.abs(dz)) > R;
 				for (int y = piso - 3; y <= b.teto; y++) {
 					BlockState s;
 					if (y == piso - 3) s = Blocks.BEDROCK.defaultBlockState();
 					else if (y <= piso) s = r.nextInt(100) < 14 ? minerio(r) : rocha(r);
-					else if (parede || y == b.teto) s = r.nextInt(100) < 10 ? minerio(r) : rocha(r);
+					else if (naRocha || y == b.teto) s = parede(r);
 					else if (y == b.teto - 1 && r.nextInt(100) < 30) s = rocha(r);
-					else if (Math.abs(dx) == R || Math.abs(dz) == R) s = r.nextBoolean() && y < piso + 4 ? rocha(r) : ar;
 					else s = ar;
 					por(level, b.cx + dx, y, b.cz + dz, s);
 				}
 			}
 		}
-		// Três labirintos de minério
+		// Chão irregular fora dos labirintos e luz no chão
+		double f1 = r.nextDouble() * 6, f2 = r.nextDouble() * 6;
+		for (int dx = -R; dx <= R; dx++) {
+			for (int dz = -R; dz <= R; dz++) {
+				int ax = Math.abs(dx), az = Math.abs(dz);
+				boolean labirinto = ax >= 3 && ax <= 21 && az >= 3 && az <= 21 && !(dx > 0 && dz > 0);
+				boolean trilho = dx > 0 && dz > 0 && (dz == 5 || dz == 11 || dz == 17);
+				int h = 0;
+				if (!labirinto && !trilho) {
+					double onda = Math.sin(dx * 0.5 + f1) + Math.cos(dz * 0.42 + f2) + Math.sin((dx + dz) * 0.27);
+					h = Math.max(0, Math.min(2, (int) Math.round(onda * 0.8) + (r.nextInt(100) < 7 ? 1 : 0)));
+				}
+				for (int k = 1; k <= h; k++) por(level, b.cx + dx, piso + k, b.cz + dz, rocha(r));
+				if (Math.floorMod(dx, 6) == 0 && Math.floorMod(dz, 6) == 0) {
+					por(level, b.cx + dx, piso + h, b.cz + dz, Blocks.GLOWSTONE.defaultBlockState());
+					por(level, b.cx + dx, b.teto - 1, b.cz + dz,
+							Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true));
+				}
+			}
+		}
 		labirinto(level, b, r, -1, -1);
 		labirinto(level, b, r, -1, 1);
 		labirinto(level, b, r, 1, -1);
 		mina(level, b, r);
 
-		// Porta de saída (sem bedrock) e escada até a superfície
-		Direction d = Direction.from2DDataValue(b.lado), lateral = d.getClockWise();
-		BlockPos porta = new BlockPos(b.cx, piso + 1, b.cz).relative(d, borda).relative(lateral, b.desvio);
-		for (int i = 1; i <= 3; i++) {
-			for (int j = -1; j <= 1; j++) {
-				for (int k = 0; k < 3; k++) level.setBlock(porta.relative(d, -i).relative(lateral, j).above(k), ar, FLAGS);
+		// Buracos nas paredes de pedra
+		for (int i = 0; i < 16; i++) {
+			Direction d = Direction.from2DDataValue(r.nextInt(4));
+			int lat = r.nextInt(2 * R - 4) - (R - 2);
+			cavar(level, b, d, R, R + 2 + r.nextInt(ROCHA - 1), lat, lat + r.nextInt(2), 2 + r.nextInt(2));
+		}
+
+		// Janela de vidro indestrutível, no lado oposto à porta
+		Direction j = Direction.from2DDataValue((b.lado + 2) % 4);
+		int lat = -b.desvio;
+		for (int i = B + 1; i <= B + 4; i++) {
+			for (int l = -2; l <= 2; l++) {
+				for (int k = 0; k <= 4; k++) {
+					boolean dentro = i < B + 4 && Math.abs(l) < 2 && k > 0 && k < 4;
+					BlockState s = dentro ? ar : k == 0 || i == B + 4
+							? (r.nextInt(3) == 0 ? Blocks.DIAMOND_ORE : Blocks.AMETHYST_BLOCK).defaultBlockState() : rocha(r);
+					level.setBlock(ponto(b, j, i, lat + l, k), s, FLAGS);
+				}
 			}
 		}
+		level.setBlock(ponto(b, j, B + 2, lat, 1), Blocks.LANTERN.defaultBlockState(), FLAGS);
+		cavar(level, b, j, R - 1, B - 1, lat - 2, lat + 2, 4);
+		for (int l = -1; l <= 1; l++) {
+			for (int k = 2; k <= 3; k++) {
+				level.setBlock(ponto(b, j, B, lat + l, k), BuracoMod.VIDRO.defaultBlockState(), FLAGS);
+			}
+		}
+		level.setBlock(ponto(b, j, R + 3, lat, 4), Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true), FLAGS);
+
+		// Porta de saída (sem bedrock) e escada até a superfície
+		Direction d = Direction.from2DDataValue(b.lado), lateral = d.getClockWise();
+		cavar(level, b, d, R - 1, B - 1, b.desvio - 1, b.desvio + 1, 3);
+		level.setBlock(ponto(b, d, R + 3, b.desvio, 3), Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true), FLAGS);
+		BlockPos porta = ponto(b, d, B, b.desvio, 1);
 		for (int i = 1; i <= 48; i++) {
 			BlockPos degrau = porta.relative(d, i).above(i - 1);
 			level.setBlock(degrau.below(), Blocks.COBBLESTONE.defaultBlockState(), FLAGS);
@@ -212,7 +285,7 @@ public final class Buracos {
 				int x = b.cx + sx * (3 + i), z = b.cz + sz * (3 + j);
 				int alt = 3 + r.nextInt(2);
 				for (int y = 1; y <= alt; y++) por(level, x, b.piso() + y, z, r.nextInt(100) < 45 ? minerio(r) : rocha(r));
-				if (r.nextInt(100) < 4) por(level, x, b.piso() + alt + 1, z, Blocks.LANTERN.defaultBlockState());
+				if (r.nextInt(100) < 8) por(level, x, b.piso() + alt + 1, z, Blocks.LANTERN.defaultBlockState());
 			}
 		}
 	}
@@ -247,25 +320,39 @@ public final class Buracos {
 		}
 	}
 
-	// ---------- a boca do buraco (3x3) ----------
+	// ---------- a boca do buraco (formato irregular) ----------
+	/** Colunas da boca: {dx, dz, 1 = funda, 0 = só a borda de cima}. */
+	private static List<int[]> boca(int mx, int mz) {
+		Random r = new Random(BlockPos.asLong(mx, 0, mz));
+		double f1 = r.nextDouble() * 6, f2 = r.nextDouble() * 6;
+		List<int[]> lista = new ArrayList<>();
+		for (int dx = -3; dx <= 3; dx++) {
+			for (int dz = -3; dz <= 3; dz++) {
+				double ang = Math.atan2(dz, dx), dist = Math.hypot(dx, dz);
+				double raio = 2.0 + 0.6 * Math.sin(3 * ang + f1) + 0.35 * Math.sin(5 * ang + f2);
+				boolean funda = Math.max(Math.abs(dx), Math.abs(dz)) <= 1 || dist <= raio;
+				if (funda || dist <= raio + 0.9) lista.add(new int[]{dx, dz, funda ? 1 : 0});
+			}
+		}
+		return lista;
+	}
+
 	private static void abrirBoca(ServerLevel level, Buraco b) {
-		for (int dx = -1; dx <= 1; dx++) {
-			for (int dz = -1; dz <= 1; dz++) {
-				int x = b.mx + dx, z = b.mz + dz, topo = altura(level, x, z);
-				for (int y = b.teto - 1; y <= topo + 1; y++) por(level, x, y, z, Blocks.AIR.defaultBlockState());
+		for (int[] c : boca(b.mx, b.mz)) {
+			int x = b.mx + c[0], z = b.mz + c[1], topo = altura(level, x, z);
+			for (int y = c[2] == 1 ? b.teto - 1 : topo - 2; y <= topo + 1; y++) {
+				por(level, x, y, z, Blocks.AIR.defaultBlockState());
 			}
 		}
 	}
 
 	private static void taparBoca(ServerLevel level, Buraco b) {
-		for (int dx = -1; dx <= 1; dx++) {
-			for (int dz = -1; dz <= 1; dz++) {
-				int x = b.mx + dx, z = b.mz + dz;
-				// copia a coluna vizinha para o terreno parecer natural
-				int ref = x + 3, topo = altura(level, ref, z);
-				for (int y = b.teto; y < topo; y++) {
-					por(level, x, y, z, level.getBlockState(new BlockPos(ref, y, z)));
-				}
+		for (int[] c : boca(b.mx, b.mz)) {
+			int x = b.mx + c[0], z = b.mz + c[1];
+			// copia uma coluna fora da boca para o terreno parecer natural
+			int ref = x + 8, topo = altura(level, ref, z);
+			for (int y = b.teto; y < topo; y++) {
+				por(level, x, y, z, level.getBlockState(new BlockPos(ref, y, z)));
 			}
 		}
 	}
@@ -274,11 +361,11 @@ public final class Buracos {
 	private static void mover(ServerLevel level, Buraco b, ServerPlayer p, boolean fugir) {
 		int melhorX = b.mx, melhorZ = b.mz;
 		double melhor = -Double.MAX_VALUE;
-		for (int dx = -(R - 4); dx <= R - 4; dx += 3) {
-			for (int dz = -(R - 4); dz <= R - 4; dz += 3) {
+		for (int dx = -(R - 5); dx <= R - 5; dx += 3) {
+			for (int dz = -(R - 5); dz <= R - 5; dz += 3) {
 				int x = b.cx + dx, z = b.cz + dz;
 				double doJogador = Math.hypot(x + 0.5 - p.getX(), z + 0.5 - p.getZ());
-				if (Math.hypot(x - b.mx, z - b.mz) < 7 || doJogador < 9) continue;
+				if (Math.hypot(x - b.mx, z - b.mz) < 9 || doJogador < 9) continue;
 				double nota = fugir ? doJogador : -doJogador;
 				if (nota > melhor) { melhor = nota; melhorX = x; melhorZ = z; }
 			}
@@ -287,83 +374,203 @@ public final class Buracos {
 		b.mx = melhorX;
 		b.mz = melhorZ;
 		abrirBoca(level, b);
-		level.playSound(null, new BlockPos(b.mx, altura(level, b.mx + 3, b.mz), b.mz),
+		level.playSound(null, new BlockPos(b.mx, altura(level, b.mx + 8, b.mz), b.mz),
 				SoundEvents.GRAVEL_BREAK, SoundSource.BLOCKS, 2.0F, 0.5F);
 	}
 
-	// ---------- tick ----------
 	static void tick(ServerLevel level) {
 		ticks++;
 		BlockPos novo = PENDENTES.poll();
 		if (novo != null) criar(level, novo.getX(), novo.getZ(), DIST_NATURAL, 12);
 
 		for (Buraco b : LISTA) {
+			if (b.agua > 0) agua(level, b);
 			if (b.estado == FECHADO) continue;
 			if (b.estado == FECHANDO) { fechar(level, b); continue; }
 			for (ServerPlayer p : level.players()) {
 				if (p.isSpectator()) continue;
-				boolean dentro = Math.abs(p.getX() - b.cx - 0.5) <= R + 0.5 && Math.abs(p.getZ() - b.cz - 0.5) <= R + 0.5
+				boolean dentro = Math.abs(p.getX() - b.cx - 0.5) <= B - 0.5 && Math.abs(p.getZ() - b.cz - 0.5) <= B - 0.5
 						&& p.getY() < b.teto - 1 && p.getY() > b.piso() - 3;
 				if (dentro) {
 					p.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 160));
 					b.estado = FECHANDO;
+					rachar(level, b, p);
 					salvar();
 					break;
 				}
 				double dist = Math.hypot(p.getX() - b.mx - 0.5, p.getZ() - b.mz - 0.5);
 				if (p.getY() < b.teto || p.getY() > b.teto + 40) continue;
-				if (b.estado != AMIGAVEL && dist < 4.5) {
+				if (b.estado != AMIGAVEL && dist < 5) {
+					// guarda onde o jogador estava: o movimento do buraco não conta como distância
+					b.fx = p.blockPosition().getX();
+					b.fz = p.blockPosition().getZ();
 					mover(level, b, p, true);
 					b.estado = FUGIU;
 					salvar();
-				} else if (b.estado == FUGIU && dist > 24 && dist < 80) {
+				} else if (b.estado == FUGIU && dist > 16 && dist < 90
+						&& Math.hypot(p.getX() - b.fx, p.getZ() - b.fz) > 20) {
 					mover(level, b, p, false);
 					b.estado = AMIGAVEL;
 					salvar();
-				} else if (b.estado == AMIGAVEL && dist < 3) {
+				} else if (b.estado == AMIGAVEL && dist < 4) {
 					p.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 160));
 				}
 			}
 		}
 	}
 
-	// ---------- bedrock, 3 por vez ----------
-	private static List<BlockPos> montarFila(Buraco b) {
-		List<BlockPos> boca = new ArrayList<>(), resto = new ArrayList<>();
-		int borda = R + 1;
-		Direction d = Direction.from2DDataValue(b.lado);
-		BlockPos porta = new BlockPos(b.cx, b.piso() + 1, b.cz).relative(d, borda).relative(d.getClockWise(), b.desvio);
-		for (int dx = -borda; dx <= borda; dx++) {
-			for (int dz = -borda; dz <= borda; dz++) {
-				int x = b.cx + dx, z = b.cz + dz;
-				if (Math.abs(x - b.mx) <= 1 && Math.abs(z - b.mz) <= 1) boca.add(new BlockPos(x, b.teto, z));
-				else resto.add(new BlockPos(x, b.teto, z));
-				if (Math.abs(dx) != borda && Math.abs(dz) != borda) continue;
+	// ---------- bedrock ----------
+	private static void montarFilas(Buraco b) {
+		List<BlockPos> primeiro = new ArrayList<>(), teto = new ArrayList<>(), paredes = new ArrayList<>();
+		Set<BlockPos> livres = new HashSet<>();
+		Direction d = Direction.from2DDataValue(b.lado), j = d.getOpposite();
+		livres.add(ponto(b, d, B, b.desvio, 1));
+		livres.add(ponto(b, d, B, b.desvio, 2));
+		for (int l = -1; l <= 1; l++) {
+			for (int k = 2; k <= 3; k++) livres.add(ponto(b, j, B, -b.desvio + l, k));
+		}
+		Set<Long> naBoca = new HashSet<>();
+		for (int[] c : boca(b.mx, b.mz)) naBoca.add(BlockPos.asLong(b.mx + c[0], b.teto, b.mz + c[1]));
+		for (int dx = -B; dx <= B; dx++) {
+			for (int dz = -B; dz <= B; dz++) {
+				BlockPos alto = new BlockPos(b.cx + dx, b.teto, b.cz + dz);
+				if (naBoca.contains(alto.asLong())) primeiro.add(alto);
+				else teto.add(alto);
+				if (Math.abs(dx) != B && Math.abs(dz) != B) continue;
 				for (int y = b.piso() - 2; y < b.teto; y++) {
-					BlockPos pos = new BlockPos(x, y, z);
-					if (!pos.equals(porta) && !pos.equals(porta.above())) resto.add(pos);
+					BlockPos pos = new BlockPos(b.cx + dx, y, b.cz + dz);
+					if (!livres.contains(pos)) paredes.add(pos);
 				}
 			}
 		}
-		Collections.shuffle(resto, new Random(BlockPos.asLong(b.cx, b.teto, b.cz)));
-		boca.addAll(resto); // o teto por onde você caiu fecha primeiro
-		return boca;
+		Random r = new Random(BlockPos.asLong(b.cx, b.teto, b.cz));
+		Collections.shuffle(teto, r);
+		Collections.shuffle(paredes, r);
+		b.blocosBoca = primeiro.size();
+		primeiro.addAll(teto); // o buraco por onde você caiu fecha primeiro
+		b.filaTeto = primeiro;
+		b.filaParede = paredes;
+	}
+
+	private static void colocar(ServerLevel level, BlockPos pos, boolean mace) {
+		level.setBlock(pos, Blocks.BEDROCK.defaultBlockState(), FLAGS);
+		level.playSound(null, pos, mace ? SoundEvents.MACE_SMASH_GROUND : SoundType.STONE.getPlaceSound(),
+				SoundSource.BLOCKS, 2.0F, 1.0F);
 	}
 
 	private static void fechar(ServerLevel level, Buraco b) {
-		if (ticks % INTERVALO != 0) return;
-		if (b.fila == null) b.fila = montarFila(b);
-		for (int i = 0; i < 3 && b.feitos < b.fila.size(); i++) {
-			BlockPos pos = b.fila.get(b.feitos++);
-			level.setBlock(pos, Blocks.BEDROCK.defaultBlockState(), FLAGS);
-			level.playSound(null, pos, SoundEvents.MACE_SMASH_GROUND, SoundSource.BLOCKS, 2.0F, 1.0F);
+		if (b.filaTeto == null) montarFilas(b);
+		if (ticks % 2 == 0) { // teto: 3 blocos a cada 0,1 s
+			for (int i = 0; i < 3 && b.feitos < b.filaTeto.size(); i++) {
+				boolean mace = b.feitos < b.blocosBoca;
+				colocar(level, b.filaTeto.get(b.feitos++), mace);
+			}
 		}
-		if (b.feitos >= b.fila.size()) {
+		if (b.feitos >= b.blocosBoca) { // paredes: 3 blocos a cada 0,02 s (2,5 grupos por tick)
+			int quantos = 3 * (ticks % 2 == 0 ? 2 : 3);
+			for (int i = 0; i < quantos && b.paredes < b.filaParede.size(); i++) {
+				colocar(level, b.filaParede.get(b.paredes++), false);
+			}
+		}
+		if (b.feitos >= b.filaTeto.size() && b.paredes >= b.filaParede.size()) {
 			b.estado = FECHADO;
-			b.fila = null;
+			b.filaTeto = null;
+			b.filaParede = null;
 			salvar();
 		} else if (ticks % 40 == 0) {
 			salvar();
+		}
+	}
+
+	// ---------- água ----------
+	private static void rachar(ServerLevel level, Buraco b, ServerPlayer p) {
+		// parede mais próxima do jogador
+		double px = p.getX() - b.cx, pz = p.getZ() - b.cz;
+		Direction d = Math.abs(px) > Math.abs(pz) ? (px > 0 ? Direction.EAST : Direction.WEST)
+				: (pz > 0 ? Direction.SOUTH : Direction.NORTH);
+		int lat = level.getRandom().nextInt(7) - 3;
+		cavar(level, b, d, R - 1, R, lat, lat, 2);
+		BlockPos pos = ponto(b, d, R + 1, lat, 2);
+		level.setBlock(pos, Blocks.CRACKED_STONE_BRICKS.defaultBlockState(), FLAGS);
+		b.rx = pos.getX(); b.ry = pos.getY(); b.rz = pos.getZ();
+		b.agua = 1;
+		b.espera = level.getRandom().nextInt(10000) < CHANCE_AGUA ? 100 : -1; // quebra sozinho
+	}
+
+	private static void agua(ServerLevel level, Buraco b) {
+		BlockPos rachado = new BlockPos(b.rx, b.ry, b.rz);
+		if (b.agua == 1) {
+			if (b.espera > 0 && --b.espera == 0) level.destroyBlock(rachado, false);
+			if (level.getBlockState(rachado).is(Blocks.CRACKED_STONE_BRICKS)) return;
+			b.agua = 2;
+			level.playSound(null, rachado, SoundEvents.BUCKET_EMPTY, SoundSource.BLOCKS, 2.0F, 0.6F);
+			salvar();
+		}
+		if (b.enchente == null) b.enchente = new Enchente(b, rachado);
+		if (b.enchente.passo(level)) {
+			b.agua = 0;
+			b.enchente = null;
+			salvar();
+		}
+	}
+
+	/** Espalha água rasa por uma camada, sobe o nível até encher e passa para a de cima. */
+	static final class Enchente {
+		private static final int[] NIVEIS = {5, 3, 1, 0}; // 7 = rasa, 0 = bloco cheio
+		private final Buraco b;
+		private final Deque<BlockPos> frente = new ArrayDeque<>();
+		private final Set<BlockPos> vistos = new HashSet<>();
+		private final List<BlockPos> camada = new ArrayList<>();
+		private int y, etapa, tempo;
+
+		Enchente(Buraco b, BlockPos inicio) {
+			this.b = b;
+			y = inicio.getY();
+			adicionar(inicio);
+		}
+
+		private void adicionar(BlockPos p) {
+			if (Math.abs(p.getX() - b.cx) < B && Math.abs(p.getZ() - b.cz) < B
+					&& p.getY() > b.piso() && p.getY() < b.teto && vistos.add(p)) frente.add(p);
+		}
+
+		private static void molhar(ServerLevel level, BlockPos p, int nivel) {
+			BlockState s = level.getBlockState(p);
+			if (s.isAir() || s.is(Blocks.WATER) && s.getValue(LiquidBlock.LEVEL) > nivel) {
+				// 512 = não agenda o fluxo normal da água
+				level.setBlock(p, Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, nivel), FLAGS | 512);
+			}
+		}
+
+		/** Devolve true quando a caverna está cheia. */
+		boolean passo(ServerLevel level) {
+			if (!frente.isEmpty()) {
+				for (int i = 0; i < 40 && !frente.isEmpty(); i++) {
+					BlockPos p = frente.poll();
+					BlockState s = level.getBlockState(p);
+					if (!s.isAir() && !s.is(Blocks.WATER)) continue;
+					molhar(level, p, 7);
+					camada.add(p);
+					for (Direction d : Direction.Plane.HORIZONTAL) adicionar(p.relative(d));
+					adicionar(p.below());
+				}
+				return false;
+			}
+			if (++tempo % 15 != 0) return false;
+			if (etapa < NIVEIS.length) {
+				for (BlockPos p : camada) molhar(level, p, NIVEIS[etapa]);
+				etapa++;
+				return false;
+			}
+			// camada cheia: sobe um andar
+			List<BlockPos> abaixo = new ArrayList<>(camada);
+			camada.clear();
+			etapa = 0;
+			y++;
+			for (BlockPos p : abaixo) {
+				if (p.getY() == y - 1) adicionar(p.above());
+			}
+			return frente.isEmpty();
 		}
 	}
 }

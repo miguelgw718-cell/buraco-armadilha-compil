@@ -13,10 +13,20 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.TransparentBlock;
+import net.minecraft.world.level.block.state.BlockBehaviour;
 
 public class BuracoMod implements ModInitializer {
+	public static Block VIDRO;
+
 	@Override
 	public void onInitialize() {
+		ResourceKey<Block> chaveVidro = ResourceKey.create(Registries.BLOCK,
+				Identifier.fromNamespaceAndPath("buracoarmadilha", "vidro_indestrutivel"));
+		VIDRO = Registry.register(BuiltInRegistries.BLOCK, chaveVidro, new TransparentBlock(
+				BlockBehaviour.Properties.ofFullCopy(Blocks.GLASS).strength(-1.0F, 3600000.0F).setId(chaveVidro)));
 		ResourceKey<Item> key = ResourceKey.create(Registries.ITEM,
 				Identifier.fromNamespaceAndPath("buracoarmadilha", "testador_do_buraco"));
 		Item testador = Registry.register(BuiltInRegistries.ITEM, key,
